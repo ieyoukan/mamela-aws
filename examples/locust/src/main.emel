@@ -10,11 +10,14 @@
 #
 # The boundary, the instance type and the numbers of instances and tasks must also be the guard's
 # ([provider.aws.guard] in mamela.providers.toml).
+#
+# `main` opens the provider "aws" with the root `providers` of `Mamela.run`, and gives the Aws Pome
+# that provider only, with the boundary (ADR 0017 of Mamela). Each recipe is given the effects of the
+# kinds it declares, so its type says what it makes; the IAM role is made in `main`, and the load
+# generator is only given its handle.
 
-import Std.Console.{SystemConsole}
 import Mamela
 import Aws.{
-  Boundary,
   Vpc,
   InternetGateway,
   Subnet,
@@ -35,95 +38,117 @@ import Aws.{
   Service,
   OnFargateSpot,
 }
+import Aws.Kinds.{AwsSubnetRef, AwsSecurityGroupRef, AwsInstanceRef, AwsIamRoleRef}
 
 ## The locustfile, from this repository (Locust downloads a -f URL since 2.23).
 const LOCUSTFILE = "https://raw.githubusercontent.com/ieyoukan/mamela-aws/main/examples/locust/locustfile.py"
 
-fn infrastructure() -> Mamela.Graph {
-  b = Boundary(name: "locust")
-  net = Vpc(name: "net", cidr: "10.42.0.0/16")
-  igw = InternetGateway(name: "igw", vpc: net)
-  public = Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "ap-northeast-1a")
-  routes = RouteTable(name: "public", vpc: net, gateway: igw, subnet: public)
-  load = SecurityGroup(name: "locust", vpc: net, description: "the load generator")
-  target = SecurityGroup(
-    name: "target",
-    vpc: net,
-    description: "the target, reached from the load generator",
-  )
-
-  # The target: nginx on one EC2 instance (no IAM role), reached only from the load generator.
-  host = Instance(
-    name: "target",
-    subnet: public,
-    group: target,
-    instance_type: "t4g.micro",
-    does: RunsContainer(image: "public.ecr.aws/nginx/nginx:stable", port: 80),
-  )
-
-  # The load generator: locust on Fargate Spot, in a service of 0 tasks that run-task runs once.
-  logs = LogGroup(name: "locust", retention_days: 7)
-  execution = Role(name: "task-execution", trust: EcsTasks)
-  main = Cluster(name: "main")
-  locust = TaskDefinition(
-    name: "locust",
-    runs: RunsOnFargate,
-    cpu: 256,
-    memory_mib: 512,
-    execution_role: execution,
-    log_group: logs,
-    containers: [
-      Container(
-        name: "locust",
-        image: "locustio/locust:2.32.0",
-        command: [
-          "-f",
-          LOCUSTFILE,
-          "--headless",
-          "-u",
-          "5",
-          "-r",
-          "1",
-          "-t",
-          "1m",
-          "--only-summary",
-        ],
-        environment: [
-          PrivateIp(name: "LOCUST_HOST", instance: host, prefix: "http://"),
-          Plain(name: "PYTHONUNBUFFERED", value: "1"),
-        ],
-        ports: [],
-        memory_mib: 0,
-      ),
-    ],
-  )
-
-  Mamela.empty()
-    |> Aws.vpc(b, net)
-    |> Aws.internet_gateway(b, igw)
-    |> Aws.subnet(b, public)
-    |> Aws.route_table(b, routes)
-    |> Aws.security_group(b, load, [])
-    |> Aws.security_group(b, target, [FromGroup(port: 80, group: load)])
-    |> Aws.instance(b, host)
-    |> Aws.log_group(b, logs)
-    |> Aws.role(b, execution)
-    |> Aws.cluster(b, main)
-    |> Aws.task_definition(b, locust)
-    |> Aws.service(
-      b,
-      Service(
-        name: "locust",
-        cluster: main,
-        task_definition: locust,
-        count: 0,
-        launch: OnFargateSpot(subnet: public, group: load, public_ip: True),
-      ),
-    )
+fn main() {
+  Mamela.run(|_nodes, providers| {
+    with p = providers.Provider("aws") {
+      Aws.boundary(p, "locust", |aws| {
+        net = network(aws)
+        host = nginx_target(aws, net)
+        # The role ECS pulls locust's image and writes its logs as: the only IAM of this declaration.
+        execution = aws.role(Role(name: "task-execution", trust: EcsTasks))
+        load_generator(aws, net, host, execution)
+      })
+    }
+  })
 }
 
-fn main() {
-  with SystemConsole {
-    infrastructure() |> Mamela.print
-  }
+## The public subnet, and the security groups of the load generator and of the target.
+type Net(public: AwsSubnetRef, load: AwsSecurityGroupRef, target: AwsSecurityGroupRef)
+
+## A VPC of its own with a public subnet (0.0.0.0/0 to an internet gateway), and the security groups:
+## the target is reached on tcp/80 from the load generator only.
+fn network(
+  aws: use Aws.Vpcs + Aws.InternetGateways + Aws.Subnets + Aws.RouteTables + Aws.SecurityGroups,
+) -> Net {
+  net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
+  igw = aws.internet_gateway(InternetGateway(name: "igw", vpc: net))
+  public = aws.subnet(
+    Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "ap-northeast-1a"),
+  )
+  aws.route_table(RouteTable(name: "public", vpc: net, gateway: igw, subnet: public))
+  load = aws.security_group(
+    SecurityGroup(name: "locust", vpc: net, description: "the load generator", ingress: []),
+  )
+  target = aws.security_group(
+    SecurityGroup(
+      name: "target",
+      vpc: net,
+      description: "the target, reached from the load generator",
+      ingress: [FromGroup(port: 80, group: load)],
+    ),
+  )
+  Net(public:, load:, target:)
+}
+
+## The target: nginx on one EC2 instance, with no IAM role.
+fn nginx_target(aws: use Aws.Instances, net: Net) -> AwsInstanceRef {
+  aws.instance(
+    Instance(
+      name: "target",
+      subnet: net.public,
+      group: net.target,
+      instance_type: "t4g.micro",
+      does: RunsContainer(image: "public.ecr.aws/nginx/nginx:stable", port: 80),
+    ),
+  )
+}
+
+## The load generator: locust on Fargate Spot against `target`, in a service of 0 tasks that
+## run-task runs once, its logs kept 7 days, pulled and logged as `execution`.
+fn load_generator(
+  aws: use Aws.LogGroups + Aws.EcsClusters + Aws.EcsTaskDefinitions + Aws.EcsServices,
+  net: Net,
+  target: AwsInstanceRef,
+  execution: AwsIamRoleRef,
+) {
+  logs = aws.log_group(LogGroup(name: "locust", retention_days: 7))
+  main = aws.cluster(Cluster(name: "main"))
+  locust = aws.task_definition(
+    TaskDefinition(
+      name: "locust",
+      runs: RunsOnFargate,
+      cpu: 256,
+      memory_mib: 512,
+      execution_role: execution,
+      log_group: logs,
+      containers: [
+        Container(
+          name: "locust",
+          image: "locustio/locust:2.32.0",
+          command: [
+            "-f",
+            LOCUSTFILE,
+            "--headless",
+            "-u",
+            "5",
+            "-r",
+            "1",
+            "-t",
+            "1m",
+            "--only-summary",
+          ],
+          environment: [
+            PrivateIp(name: "LOCUST_HOST", instance: target, prefix: "http://"),
+            Plain(name: "PYTHONUNBUFFERED", value: "1"),
+          ],
+          ports: [],
+          memory_mib: 0,
+        ),
+      ],
+    ),
+  )
+  aws.service(
+    Service(
+      name: "locust",
+      cluster: main,
+      task_definition: locust,
+      count: 0,
+      launch: OnFargateSpot(subnet: net.public, group: net.load, public_ip: True),
+    ),
+  )
 }
