@@ -105,12 +105,35 @@
   }
   ```
 
+  （`import Aws.{Vpc, Subnet}`、`import Aws.Kinds.{AwsSubnetRef}`。handle の型は生成したモジュール `Aws.Kinds` にあり、Emela には入れ子のモジュールがないので、`Aws.Kinds.AwsSubnetRef` とは書けません。）
+
   - **種類ごとの effect:** `Aws.boundary` は、種類ごとに 1 つの effect を開きます（`Vpcs`、`InternetGateways`、`Subnets`、`RouteTables`、`SecurityGroups`、`LogGroups`、`IamRoles`、`EcsClusters`、`Instances`、`EcsTaskDefinitions`、`EcsServices`）。レシピには、宣言する種類の effect だけを渡します。型が、そのレシピが何を作るかを言います。IAM のロールは `IamRoles` だけが作ります。
-  - **参照は handle:** 宣言すると handle（`Aws.Kinds.AwsVpcRef` など）が返ります。参照するフィールドは handle を取るので、宣言していないものは参照できません（コンパイルで止まる）。handle は生成した `Aws.Kinds` と同じ型で、`mamela import terraform` で取り込んだものも参照できます。
-  - **権限は与えない:** effect は「何を宣言できるか」の範囲です。何を自動で、何を承認で行うかは Control Plane の policy が、資格情報で何ができるかは IAM が決めます。各操作に要る IAM のアクションは、`Aws.Kinds` の種類ごとの effect（`Aws.Kinds.AwsVpcs` など）のコメントと、`mamela eval` の表示にあります。
+  - **参照は handle:** 宣言すると handle（`Aws.Kinds` の `AwsVpcRef` など）が返ります。参照するフィールドは handle を取るので、宣言していないものは参照できません（コンパイルで止まる）。handle は生成した `Aws.Kinds` と同じ型で、`mamela import terraform` で取り込んだものも参照できます。
+  - **権限は与えない:** effect は「何を宣言できるか」の範囲です。何を自動で、何を承認で行うかは Control Plane の policy が、資格情報で何ができるかは IAM が決めます。エディタで `aws.vpc(...)` などの上に出るコメントが、plan が何をするか（どの操作か、`autoProviderEffects` が許さなければ承認、宣言から外しても消さない）と、各操作に要る IAM のアクション（マニフェストのもの）を言います。対象まで含めた一覧は、生成した effect（`import Aws.Kinds` のあとの `Kinds.AwsVpcs` など）のコメントと、`mamela eval` の表示にあります。手で書いたコメントがマニフェストと合っていることは、試験（`TestHandWrittenEffectsSayWhatTheManifestSays`）が確かめます。
   - **インスタンスはノードではない:** `AwsInstance` では mamelet が動かないので、`nodes.Machine` は開けません（起動スクリプトはプロバイダーが書く）。
-  - **生成した型:** 種類ごとの型と effect は、マニフェストから生成した `Aws.Kinds`（[pome/src/kinds.emel](pome/src/kinds.emel)。開くのは `Aws.Kinds.provider(p, |kinds| ...)`）にもあります。境界をリソースごとに書くほかは、手で書いた `Aws`（[pome/src/lib.emel](pome/src/lib.emel)）と同じ Graph になります。
+  - **生成した型:** 種類ごとの型と effect は、マニフェストから生成した `Aws.Kinds`（[pome/src/kinds.emel](pome/src/kinds.emel)。`import Aws.Kinds` をして、`Kinds.provider(p, |kinds| ...)` で開く）にもあります。境界をリソースごとに書くほかは、手で書いた `Aws`（[pome/src/lib.emel](pome/src/lib.emel)）と同じ Graph になります。
   - タスク定義のコンテナーの名前は、`Aws.Kinds` では `containerName`、環境変数の名前は `variable` です（生成器が、オブジェクトの `name` というフィールドを受け付けないため）。
+- **境界は 1 つ、環境は名前で分ける:** `Aws.boundary` の名前は、guard の境界（`[provider.aws.guard] boundary`）です。名前空間ではありません。
+  - guard は境界の外への変更を拒み、持つ境界は 1 つです。そのため、宣言が開く境界も 1 つです。
+  - リソースの名前は、provider 全体で 1 つの空間です。同じ種類と名前を 2 回宣言すると、境界が違っても拒否されます（MAM-GRAPH-0102）。`Aws.boundary(p, "stage", ...)` と `Aws.boundary(p, "prod", ...)` に同じ名前を書く形は使えません。
+  - stage と prod は、1 つの境界の中で、名前の前に環境を付けて分けます。環境を引数に取るレシピを書きます（[pome/test/aws_test.emel](pome/test/aws_test.emel) の `web_env`）。
+
+    ```emel
+    fn web_env(aws: use Aws.Vpcs + Aws.Subnets, env: String, octet: Int) -> AwsSubnetRef {
+      net = aws.vpc(Vpc(name: "#{env}-net", cidr: "10.#{octet}.0.0/16"))
+      aws.subnet(
+        Subnet(name: "#{env}-public", vpc: net, cidr: "10.#{octet}.1.0/24", zone: "ap-northeast-1a"),
+      )
+    }
+
+    # main の中で
+    Aws.boundary(p, "web", |aws| {
+      web_env(aws, "stage", 50)
+      web_env(aws, "prod", 60)
+    })
+    ```
+
+  - 1 つの Control Plane で、境界やアカウントを複数持つことは、まだできません（今後の課題）。
 - **依存:** 別のリソースの ID が要るリソース（VPC の中のサブネットなど）は、Pome が `after` を付けます。依存先ができるまで、そのリソースは待ちます（MAM-PLAN-0113）。依存の深さの回数だけ plan と apply を繰り返すと、すべてができます。
 - **しないこと:** 次の差は、plan に示し（`replace` など）、Mamela が拒みます。理由と直し方も示します。
   - VPC・サブネットの CIDR やゾーン、クラスター、EC2 と Fargate の切り替え、インスタンスのサブネット・ロール・起動スクリプト。作り直すには、新しく宣言して、古いものを明示操作の `delete` で消します。
@@ -215,17 +238,19 @@ cd terraform-dir && terraform show -json > /tmp/state.json
 mamela import terraform --state /tmp/state.json --providers mamela.providers.toml <pome-dir>
 ```
 
-1. `<pome-dir>/src/imported.emel` に宣言が書かれます。この Pome の生成モジュール `Aws.Kinds`（`pome/src/kinds.emel`）の型と effect を使い、取り込んだものの handle の record（`Imported`）を返す関数 `imported` になります。
-2. 宣言で `import Imported` と `import Aws.Kinds` をし、provider `aws` の中で呼びます。新しく宣言するものは、返った handle で参照できます。
+1. `<pome-dir>/src/imported.emel` に宣言が書かれます。関数 `imported(aws: use Mamela.Provided)` で、`main` が開いた provider を受け取り、この Pome の生成モジュール `Aws.Kinds`（`pome/src/kinds.emel`）を自分で開いて宣言し、取り込んだものの handle の record（`Imported`）を返します。
+2. 宣言で `import Imported` をし、provider `aws` の中で呼びます（`Aws.Kinds` を import しなくてよい）。新しく宣言するものは、返った handle で参照できます。
 
    ```emel
    with p = providers.Provider("aws") {
-     old = Kinds.provider(p, |kinds| Imported.imported(kinds))
+     old = Imported.imported(p)
      Aws.boundary(p, "legacy", |aws| {
        aws.subnet(Aws.Subnet(name: "more", vpc: old.aws_vpc_main, cidr: "10.9.9.0/24", zone: "ap-northeast-1a"))
      })
    }
    ```
+
+   ほかの provider（生成したモジュールが同じ `Kinds` の Proxmox など）も取り込むときは、`--provider aws --out src/imported_aws.emel` のように、provider ごとに別のファイルに書きます（モジュールは `ImportedAws`）。
 
 3. `mamela plan` では、それぞれが「引き継ぐ対象」と表示されます（MAM-PLAN-0114）。何も変わりません。
 4. 表示された `mamela act --confirm <name> adopt "<ID>" <pome-dir>` で、1 つずつ引き継ぎます。

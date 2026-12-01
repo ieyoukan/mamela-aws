@@ -12,20 +12,28 @@
 ##       Aws.boundary(p, "locust", |aws| { ... })
 ##     }
 ##
-## Every resource is declared in that boundary, which must be the guard's ([provider.aws.guard]
-## boundary): the guard refuses any change outside it. Each kind has its own effect (`Vpcs`,
-## `IamRoles`, `EcsServices`, ...): give a recipe the effects of the kinds it declares, and its type
-## says what it makes (`fn network(aws: use Aws.Vpcs + Aws.Subnets)`). The effects scope what a
-## recipe may declare and grant nothing: what Mamela does on its own and what waits for an approval
-## is the Control Plane's policy, and what the credentials may do is IAM's. What each kind's
-## operations need of IAM is on its effect in the generated `Aws.Kinds` (`Aws.Kinds.AwsVpcs`).
+## The boundary is the guard's ([provider.aws.guard] boundary), not a namespace. The guard refuses
+## any change outside it, and it holds one boundary, so a declaration has one. The names of the
+## resources are one space for the whole provider: the same kind and name twice is refused
+## (MAM-GRAPH-0102), in two boundaries too. Keep environments apart by their names, in the one
+## boundary, with a recipe that takes the environment and puts it before every name
+## (`fn web(aws: use Aws.Vpcs, env: String)` declaring `"#{env}-net"`). Several boundaries, or
+## accounts, for one Control Plane are not supported yet.
 ##
-## Declaring gives back a handle (`Aws.Kinds.AwsVpcRef`), the same as the generated `Aws.Kinds` and
-## the declarations of `mamela import terraform` give, and a resource refers to another by its
-## handle, so a reference always names something declared. Mamela plans a resource once those it
-## refers to exist, and the provider writes their IDs (a subnet's, a role's ARN) into its requests.
-## Nothing is ever deleted by a plan: delete with
-## `mamela act --confirm <name> delete <resource> <pome-dir>`.
+## Each kind has its own effect (`Vpcs`, `IamRoles`, `EcsServices`, ...): give a recipe the effects
+## of the kinds it declares, and its type says what it makes
+## (`fn network(aws: use Aws.Vpcs + Aws.Subnets)`). The effects scope what a recipe may declare and
+## grant nothing: what Mamela does on its own and what waits for an approval is the Control Plane's
+## policy, and what the credentials may do is IAM's. Each effect's comment says what a plan may do
+## with its kind and the IAM actions each operation needs (the provider's manifest); the generated
+## effect of the kind lists them with their targets (`Kinds.AwsVpcs`, after `import Aws.Kinds`).
+##
+## Declaring gives back a handle (`AwsVpcRef`, `import Aws.Kinds.{AwsVpcRef}`), the same as the
+## generated `Aws.Kinds` and the declarations of `mamela import terraform` give, and a resource
+## refers to another by its handle, so a reference always names something declared. Mamela plans a
+## resource once those it refers to exist, and the provider writes their IDs (a subnet's, a role's
+## ARN) into its requests. Nothing is ever deleted by a plan, nor by removing a resource from the
+## declaration: delete with `mamela act --confirm <name> delete <resource> <pome-dir>`.
 
 import Mamela
 import Kinds
@@ -46,94 +54,190 @@ import Kinds.{
 ## The provider, as its manifest names it.
 pub const PROVIDER = "aws"
 
-## The VPCs of the boundary (`AwsVpc`). The plan creates one; a VPC keeps its CIDR block, and a
-## different one is refused (declare a new VPC).
+## The VPCs of the boundary (`AwsVpc`). What a plan may do, with the IAM actions each operation
+## needs (their targets: `Kinds.AwsVpcs`):
+##
+## - `create` (ec2:CreateVpc)
+## - never `replace`: a VPC keeps its CIDR block, and another one is refused: declare a new VPC
+## - only with `mamela act`: `delete` (ec2:DeleteVpc), `adopt` (ec2:CreateTags)
 pub effect Vpcs {
-  ## Declares the VPC `v`, and gives back its handle.
+  ## Declares the VPC `v`, and gives back its handle. Mamela may `create` it, with an approval unless
+  ## every request it sends is of an effect the policy's `autoProviderEffects` allows. Removing it
+  ## from the declaration keeps it: only `mamela act --confirm <name> delete` deletes it.
   fn vpc(v: Vpc) -> AwsVpcRef
 }
 
-## The internet gateways of the boundary's VPCs (`AwsInternetGateway`). The plan creates one and
-## attaches it to its VPC.
+## The internet gateways of the boundary's VPCs (`AwsInternetGateway`). What a plan may do, with the
+## IAM actions each operation needs (their targets: `Kinds.AwsInternetGateways`):
+##
+## - `create` (ec2:CreateInternetGateway), `attach` to its VPC (ec2:AttachInternetGateway)
+## - never `replace`: a gateway attached to another VPC is refused: detach it by hand
+## - only with `mamela act`: `delete` (ec2:DetachInternetGateway, ec2:DeleteInternetGateway),
+##   `adopt` (ec2:CreateTags)
 pub effect InternetGateways {
-  ## Declares the internet gateway `g`, attached to its VPC, and gives back its handle.
+  ## Declares the internet gateway `g`, attached to its VPC, and gives back its handle. Mamela may
+  ## `create` and `attach` it, each with an approval unless every request it sends is of an effect
+  ## the policy's `autoProviderEffects` allows. Removing it from the declaration keeps it: only
+  ## `mamela act --confirm <name> delete` deletes it.
   fn internet_gateway(g: InternetGateway) -> AwsInternetGatewayRef
 }
 
-## The subnets of the boundary's VPCs (`AwsSubnet`). The plan creates one; a subnet keeps its VPC,
-## CIDR block and zone, and a different one is refused (declare a new subnet).
+## The subnets of the boundary's VPCs (`AwsSubnet`). What a plan may do, with the IAM actions each
+## operation needs (their targets: `Kinds.AwsSubnets`):
+##
+## - `create` (ec2:CreateSubnet)
+## - never `replace`: a subnet keeps its VPC, CIDR block and zone, and others are refused: declare a
+##   new subnet
+## - only with `mamela act`: `delete` (ec2:DeleteSubnet), `adopt` (ec2:CreateTags)
 pub effect Subnets {
-  ## Declares the subnet `s`, and gives back its handle.
+  ## Declares the subnet `s`, and gives back its handle. Mamela may `create` it, with an approval
+  ## unless every request it sends is of an effect the policy's `autoProviderEffects` allows.
+  ## Removing it from the declaration keeps it: only `mamela act --confirm <name> delete` deletes it.
   fn subnet(s: Subnet) -> AwsSubnetRef
 }
 
 ## The route tables of the boundary's VPCs (`AwsRouteTable`), each routing one subnet to the
-## internet. The plan creates one, adds the route and associates it with the subnet.
+## internet. What a plan may do, with the IAM actions each operation needs (their targets:
+## `Kinds.AwsRouteTables`):
+##
+## - `create` (ec2:CreateRouteTable), `route`: add 0.0.0.0/0 to the gateway and associate the
+##   subnet (ec2:CreateRoute, ec2:AssociateRouteTable)
+## - never `replace`: a table that routes elsewhere or serves another subnet is refused: change it
+##   by hand
+## - only with `mamela act`: `delete` (ec2:DisassociateRouteTable, ec2:DeleteRouteTable), `adopt`
+##   (ec2:CreateTags)
 pub effect RouteTables {
   ## Declares the route table `t`: 0.0.0.0/0 to the gateway, for the subnet. Gives back its handle.
+  ## Mamela may `create` it and `route` it, each with an approval unless every request it sends is of
+  ## an effect the policy's `autoProviderEffects` allows. Removing it from the declaration keeps it:
+  ## only `mamela act --confirm <name> delete` deletes it.
   fn route_table(t: RouteTable) -> AwsRouteTableRef
 }
 
-## The security groups of the boundary's VPCs and their ingress rules (`AwsSecurityGroup`). The plan
-## creates one and adds the rules it lacks; Mamela never removes a rule.
+## The security groups of the boundary's VPCs and their ingress rules (`AwsSecurityGroup`). What a
+## plan may do, with the IAM actions each operation needs (their targets: `Kinds.AwsSecurityGroups`):
+##
+## - `create` (ec2:CreateSecurityGroup), `ingress`: add the rules it lacks
+##   (ec2:AuthorizeSecurityGroupIngress)
+## - never `replace`: a group keeps its VPC, and Mamela never removes a rule: remove it by hand
+## - only with `mamela act`: `delete` (ec2:DeleteSecurityGroup), `adopt` (ec2:CreateTags)
 pub effect SecurityGroups {
   ## Declares the security group `g` with its ingress rules (at most 4 new ones at a time), and gives
-  ## back its handle.
+  ## back its handle. Mamela may `create` it and add rules (`ingress`), each with an approval unless
+  ## every request it sends is of an effect the policy's `autoProviderEffects` allows; it never
+  ## removes a rule. Removing the group from the declaration keeps it: only
+  ## `mamela act --confirm <name> delete` deletes it.
   fn security_group(g: SecurityGroup) -> AwsSecurityGroupRef
 }
 
-## The CloudWatch Logs log groups of the boundary, /mamela/<boundary>/<name> (`AwsLogGroup`). The
-## plan creates one, and keeps its logs longer when the declaration says so. A shorter retention
-## deletes the stored logs older than it: the plan refuses it while there are logs, and a person
-## shortens it with the explicit operation `shorten-retention`.
+## The CloudWatch Logs log groups of the boundary, /mamela/<boundary>/<name> (`AwsLogGroup`). What a
+## plan may do, with the IAM actions each operation needs (their targets: `Kinds.AwsLogGroups`):
+##
+## - `create` (logs:CreateLogGroup, logs:PutRetentionPolicy), `retention`: keep the logs longer, or
+##   shorter while there are none (logs:PutRetentionPolicy)
+## - never `shorten`: a shorter retention deletes the stored logs older than it, so it is refused
+##   while there are logs
+## - only with `mamela act`: `shorten-retention` (logs:PutRetentionPolicy), `delete`
+##   (logs:DeleteLogGroup), `adopt` (logs:TagResource)
 pub effect LogGroups {
-  ## Declares the log group `l`, and gives back its handle.
+  ## Declares the log group `l`, and gives back its handle. Mamela may `create` it and change its
+  ## `retention`, each with an approval unless every request it sends is of an effect the policy's
+  ## `autoProviderEffects` allows; a person shortens it with `shorten-retention`. Removing it from the
+  ## declaration keeps it and its logs: only `mamela act --confirm <name> delete` deletes it.
   fn log_group(l: LogGroup) -> AwsLogGroupRef
 }
 
 ## The IAM roles of the boundary (`AwsIamRole`), under the path /mamela/, and their instance
-## profiles: what ECS tasks or EC2 instances act as. The plan creates one and attaches its AWS-managed
-## ECS policy; Mamela never detaches a policy, and a role keeps who may assume it. Mamela's IAM
-## catalog allows only roles under /mamela/, trusted by ECS tasks or EC2, with one of the two
-## AWS-managed ECS policies: whatever is sent, it refuses any other change to IAM. A role carries no
-## tags (that needs iam:TagRole): its description is Mamela's marker. A role for EC2 instances also
-## needs, of the operator's role, the instance profiles under /mamela/ and iam:PassRole to EC2.
+## profiles: what ECS tasks or EC2 instances act as. Mamela's IAM catalog allows only roles under
+## /mamela/, trusted by ECS tasks or EC2, with one of the two AWS-managed ECS policies: whatever is
+## sent, it refuses any other change to IAM. A role carries no tags (that needs iam:TagRole): its
+## description is Mamela's marker. A role for EC2 instances also needs, of the operator's role, the
+## instance profiles under /mamela/ and iam:PassRole to EC2. What a plan may do, with the IAM actions
+## each operation needs (their targets: `Kinds.AwsIamRoles`):
+##
+## - `create` (iam:CreateRole, iam:AttachRolePolicy, iam:CreateInstanceProfile,
+##   iam:AddRoleToInstanceProfile), `policy`: attach its policy and instance profile
+##   (iam:AttachRolePolicy, iam:CreateInstanceProfile, iam:AddRoleToInstanceProfile)
+## - never `replace`: a role keeps who may assume it, and Mamela never detaches a policy: declare a
+##   new role
+## - only with `mamela act`: `delete` (iam:RemoveRoleFromInstanceProfile, iam:DeleteInstanceProfile,
+##   iam:DetachRolePolicy, iam:DeleteRole), `adopt` (iam:UpdateRole)
 pub effect IamRoles {
-  ## Declares the role `r`, and gives back its handle.
+  ## Declares the role `r`, and gives back its handle. It trusts ECS tasks (`EcsTasks`, with
+  ## AmazonECSTaskExecutionRolePolicy: to pull images and write logs) or EC2 instances
+  ## (`Ec2Instances`, with AmazonEC2ContainerServiceforEC2Role and an instance profile of its name:
+  ## to run the ECS agent), and nothing else. Mamela may `create` it and attach its `policy`, each
+  ## with an approval unless every request it sends is of an effect the policy's
+  ## `autoProviderEffects` allows. Removing it from the declaration keeps it: only
+  ## `mamela act --confirm <name> delete` deletes it.
   fn role(r: Role) -> AwsIamRoleRef
 }
 
-## The ECS clusters of the boundary (`AwsEcsCluster`). The plan creates one.
+## The ECS clusters of the boundary (`AwsEcsCluster`). What a plan may do, with the IAM actions each
+## operation needs (their targets: `Kinds.AwsEcsClusters`):
+##
+## - `create` (ecs:CreateCluster)
+## - only with `mamela act`: `delete` (ecs:DeleteCluster), `adopt` (ecs:TagResource)
 pub effect EcsClusters {
-  ## Declares the cluster `c`, and gives back its handle.
+  ## Declares the cluster `c`, and gives back its handle. Mamela may `create` it, with an approval
+  ## unless every request it sends is of an effect the policy's `autoProviderEffects` allows.
+  ## Removing it from the declaration keeps it: only `mamela act --confirm <name> delete` deletes it.
   fn cluster(c: Cluster) -> AwsEcsClusterRef
 }
 
-## The EC2 instances of the boundary (`AwsInstance`). The plan launches one, starts one found
-## stopped, and changes its security group. It never changes its type (that stops it: a person
-## resizes it with the explicit operation `resize`), its subnet, its role or what it does (declare a
-## new instance). The guard allows only the instance types, and the number of instances, of
-## [provider.aws.guard]. An instance is not a node: mamelet does not run on it, so `nodes.Machine`
-## does not open on it.
+## The EC2 instances of the boundary (`AwsInstance`). The guard allows only the instance types, and
+## the number of instances, of [provider.aws.guard]. An instance is not a node: mamelet does not run
+## on it, so `nodes.Machine` does not open on it. What a plan may do, with the IAM actions each
+## operation needs (their targets: `Kinds.AwsInstances`):
+##
+## - `create`: launch it (ec2:RunInstances), `start` one found stopped (ec2:StartInstances),
+##   `groups`: change its security group (ec2:ModifyInstanceAttribute)
+## - never `retype`: another type stops the instance: a person resizes it with `resize`
+## - never `replace`: an instance keeps its subnet, its role and what it does: declare a new one
+## - only with `mamela act`: `resize` (ec2:StopInstances, ec2:ModifyInstanceAttribute,
+##   ec2:StartInstances), `reboot` (ec2:RebootInstances), `delete` (ec2:TerminateInstances), `adopt`
+##   (ec2:CreateTags)
 pub effect Instances {
-  ## Declares the instance `i`, and gives back its handle.
+  ## Declares the instance `i`, and gives back its handle. Mamela may `create` (launch) it, `start`
+  ## it and change its security group (`groups`), each with an approval unless every request it sends
+  ## is of an effect the policy's `autoProviderEffects` allows; a person changes its type with
+  ## `resize`. Removing it from the declaration keeps it running: only
+  ## `mamela act --confirm <name> delete` terminates it.
   fn instance(i: Instance) -> AwsInstanceRef
 }
 
 ## The ECS task definitions of the boundary, of the family mamela-<boundary>-<name>
-## (`AwsEcsTaskDefinition`). The plan registers one; a change registers a new revision and
-## deregisters the old one.
+## (`AwsEcsTaskDefinition`). What a plan may do, with the IAM actions each operation needs (their
+## targets: `Kinds.AwsEcsTaskDefinitions`):
+##
+## - `create`: register it (ecs:RegisterTaskDefinition), `revise`: register a new revision and
+##   deregister the old one (ecs:RegisterTaskDefinition, ecs:DeregisterTaskDefinition)
+## - only with `mamela act`: `delete` (ecs:DeregisterTaskDefinition, ecs:DeleteTaskDefinitions),
+##   `adopt` (ecs:TagResource)
 pub effect EcsTaskDefinitions {
-  ## Declares the task definition `t`, and gives back its handle.
+  ## Declares the task definition `t`, and gives back its handle. Mamela may `create` (register) it
+  ## and `revise` it, each with an approval unless every request it sends is of an effect the
+  ## policy's `autoProviderEffects` allows. Removing it from the declaration keeps it: only
+  ## `mamela act --confirm <name> delete` deletes it.
   fn task_definition(t: TaskDefinition) -> AwsEcsTaskDefinitionRef
 }
 
-## The ECS services of the boundary (`AwsEcsService`). The plan creates one, and updates its number
-## of tasks, its task definition, Fargate or Fargate Spot, and its subnet, security group and public
-## IP address (a new deployment). A service keeps its cluster, and whether its tasks run on EC2 or on
-## Fargate (declare a new service). The guard allows only [provider.aws.guard]'s number of tasks.
+## The ECS services of the boundary (`AwsEcsService`). The guard allows only [provider.aws.guard]'s
+## number of tasks. What a plan may do, with the IAM actions each operation needs (their targets:
+## `Kinds.AwsEcsServices`):
+##
+## - `create` (ecs:CreateService), `update`: its number of tasks, its task definition, Fargate or
+##   Fargate Spot, its subnet, security group and public IP address, as a new deployment
+##   (ecs:UpdateService)
+## - never `replace`: a service keeps its cluster, and whether its tasks run on EC2 or on Fargate:
+##   declare a new one
+## - only with `mamela act`: `run-task`: one task, as the service runs them (ecs:RunTask), `delete`
+##   (ecs:DeleteService), `adopt` (ecs:TagResource)
 pub effect EcsServices {
-  ## Declares the service `s`, and gives back its handle.
+  ## Declares the service `s`, and gives back its handle. Mamela may `create` it and `update` it,
+  ## each with an approval unless every request it sends is of an effect the policy's
+  ## `autoProviderEffects` allows. Removing it from the declaration keeps it and its tasks running:
+  ## only `mamela act --confirm <name> delete` deletes it.
   fn service(s: Service) -> AwsEcsServiceRef
 }
 
@@ -262,10 +366,15 @@ pub type Service(
   launch: Launch,
 )
 
-## Opens every kind of the provider for `body`, in the boundary `name` (the guard's: it tags
-## everything made, mamela:boundary, and starts the AWS names, "locust-main"), with `p`, the
-## provider that `main` opened for this Pome (`with p = providers.Provider("aws") { ... }`). Give a
-## recipe only the effects of the kinds it declares.
+## Opens every kind of the provider for `body`, in the boundary `name`, with `p`, the provider that
+## `main` opened for this Pome (`with p = providers.Provider("aws") { ... }`). Give a recipe only the
+## effects of the kinds it declares.
+##
+## `name` is the guard's boundary ([provider.aws.guard] boundary), not a namespace: it tags everything
+## made (mamela:boundary) and starts the AWS names ("locust-main"), and the guard refuses any change
+## outside it. A declaration opens one boundary: resource names are one space for the provider, so
+## the same names in two boundaries are refused (MAM-GRAPH-0102). Put environments in the names
+## instead ("stage-net", "prod-net"), with a recipe that takes the environment.
 pub fn boundary[A](
   p: use Mamela.Provided,
   name: String,

@@ -25,134 +25,217 @@ pub const PROVIDER = "aws"
 
 ## AwsVpcs of the provider "aws": what a recipe given `use AwsVpcs` declares.
 ##
-## - `create`: planned; needs ec2:CreateVpc on aws-iam *
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:CreateVpc on aws-iam *
 ## - `replace`: never carried out: a VPC keeps its CIDR block: declare a new one
 ## - `delete`: explicit (`mamela act`), never planned; needs ec2:DeleteVpc on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on
+## aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsVpcs {
-  ## Declares the AwsVpc `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsVpc `r`, and gives back its handle, for what refers to it. Mamela may `create`
+  ## it, each with an approval unless the policy allows its requests' effects on its own. Removing it
+  ## from the declaration keeps it.
   fn aws_vpc(r: AwsVpc) -> AwsVpcRef
 }
 
 ## AwsInternetGateways of the provider "aws": what a recipe given `use AwsInternetGateways` declares.
 ##
-## - `create`: planned; needs ec2:CreateInternetGateway on aws-iam *
-## - `attach`: planned; needs ec2:AttachInternetGateway on aws-iam *
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:CreateInternetGateway on aws-iam *
+## - `attach`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:AttachInternetGateway on aws-iam *
 ## - `replace`: never carried out: the gateway is attached to another VPC: detach it by hand
-## - `delete`: explicit (`mamela act`), never planned; needs ec2:DetachInternetGateway on aws-iam *, ec2:DeleteInternetGateway on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on aws-iam *
+## - `delete`: explicit (`mamela act`), never planned; needs ec2:DetachInternetGateway on aws-iam *,
+## ec2:DeleteInternetGateway on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on
+## aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsInternetGateways {
-  ## Declares the AwsInternetGateway `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsInternetGateway `r`, and gives back its handle, for what refers to it. Mamela
+  ## may `create`, `attach` it, each with an approval unless the policy allows its requests' effects
+  ## on its own. Removing it from the declaration keeps it.
   fn aws_internet_gateway(r: AwsInternetGateway) -> AwsInternetGatewayRef
 }
 
 ## AwsSubnets of the provider "aws": what a recipe given `use AwsSubnets` declares.
 ##
-## - `create`: planned; needs ec2:CreateSubnet on aws-iam *
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:CreateSubnet on aws-iam *
 ## - `replace`: never carried out: a subnet keeps its VPC, CIDR block and zone: declare a new one
 ## - `delete`: explicit (`mamela act`), never planned; needs ec2:DeleteSubnet on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on
+## aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsSubnets {
-  ## Declares the AwsSubnet `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsSubnet `r`, and gives back its handle, for what refers to it. Mamela may
+  ## `create` it, each with an approval unless the policy allows its requests' effects on its own.
+  ## Removing it from the declaration keeps it.
   fn aws_subnet(r: AwsSubnet) -> AwsSubnetRef
 }
 
 ## AwsRouteTables of the provider "aws": what a recipe given `use AwsRouteTables` declares.
 ##
-## - `create`: planned; needs ec2:CreateRouteTable on aws-iam *
-## - `route`: planned; needs ec2:CreateRoute on aws-iam *, ec2:AssociateRouteTable on aws-iam *
-## - `replace`: never carried out: the route table routes elsewhere, or serves another subnet: change it by hand
-## - `delete`: explicit (`mamela act`), never planned; needs ec2:DisassociateRouteTable on aws-iam *, ec2:DeleteRouteTable on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on aws-iam *
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:CreateRouteTable on aws-iam *
+## - `route`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:CreateRoute on aws-iam *, ec2:AssociateRouteTable on
+## aws-iam *
+## - `replace`: never carried out: the route table routes elsewhere, or serves another subnet: change
+## it by hand
+## - `delete`: explicit (`mamela act`), never planned; needs ec2:DisassociateRouteTable on aws-iam *,
+## ec2:DeleteRouteTable on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on
+## aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsRouteTables {
-  ## Declares the AwsRouteTable `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsRouteTable `r`, and gives back its handle, for what refers to it. Mamela may
+  ## `create`, `route` it, each with an approval unless the policy allows its requests' effects on
+  ## its own. Removing it from the declaration keeps it.
   fn aws_route_table(r: AwsRouteTable) -> AwsRouteTableRef
 }
 
 ## AwsSecurityGroups of the provider "aws": what a recipe given `use AwsSecurityGroups` declares.
 ##
-## - `create`: planned; needs ec2:CreateSecurityGroup on aws-iam *
-## - `ingress`: planned; needs ec2:AuthorizeSecurityGroupIngress on aws-iam *
-## - `replace`: never carried out: a security group keeps its VPC, and Mamela never removes a rule: remove it by hand
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:CreateSecurityGroup on aws-iam *
+## - `ingress`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:AuthorizeSecurityGroupIngress on aws-iam *
+## - `replace`: never carried out: a security group keeps its VPC, and Mamela never removes a rule:
+## remove it by hand
 ## - `delete`: explicit (`mamela act`), never planned; needs ec2:DeleteSecurityGroup on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on
+## aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsSecurityGroups {
-  ## Declares the AwsSecurityGroup `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsSecurityGroup `r`, and gives back its handle, for what refers to it. Mamela may
+  ## `create`, `ingress` it, each with an approval unless the policy allows its requests' effects on
+  ## its own. Removing it from the declaration keeps it.
   fn aws_security_group(r: AwsSecurityGroup) -> AwsSecurityGroupRef
 }
 
 ## AwsLogGroups of the provider "aws": what a recipe given `use AwsLogGroups` declares.
 ##
-## - `create`: planned; needs logs:CreateLogGroup on aws-iam *, logs:PutRetentionPolicy on aws-iam *
-## - `retention`: planned; needs logs:PutRetentionPolicy on aws-iam *
-## - `shorten`: never carried out: a shorter retention deletes the stored logs older than it: a person shortens it with the explicit operation shorten-retention
-## - `shorten-retention`: explicit (`mamela act`), never planned; needs logs:PutRetentionPolicy on aws-iam *
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs logs:CreateLogGroup on aws-iam *, logs:PutRetentionPolicy on
+## aws-iam *
+## - `retention`: planned, with an approval unless every request it sends is of an effect the
+## policy's `autoProviderEffects` allows; needs logs:PutRetentionPolicy on aws-iam *
+## - `shorten`: never carried out: a shorter retention deletes the stored logs older than it: a
+## person shortens it with the explicit operation shorten-retention
+## - `shorten-retention`: explicit (`mamela act`), never planned; needs logs:PutRetentionPolicy on
+## aws-iam *
 ## - `delete`: explicit (`mamela act`), never planned; needs logs:DeleteLogGroup on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs logs:TagResource on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs logs:TagResource
+## on aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsLogGroups {
-  ## Declares the AwsLogGroup `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsLogGroup `r`, and gives back its handle, for what refers to it. Mamela may
+  ## `create`, `retention` it, each with an approval unless the policy allows its requests' effects
+  ## on its own. Removing it from the declaration keeps it.
   fn aws_log_group(r: AwsLogGroup) -> AwsLogGroupRef
 }
 
 ## AwsIamRoles of the provider "aws": what a recipe given `use AwsIamRoles` declares.
 ##
-## - `create`: planned; needs iam:CreateRole on aws-iam *, iam:AttachRolePolicy on aws-iam *, iam:CreateInstanceProfile on aws-iam *, iam:AddRoleToInstanceProfile on aws-iam *
-## - `policy`: planned; needs iam:AttachRolePolicy on aws-iam *, iam:CreateInstanceProfile on aws-iam *, iam:AddRoleToInstanceProfile on aws-iam *
-## - `replace`: never carried out: a role keeps who may assume it, and Mamela never detaches a policy: declare a new role
-## - `delete`: explicit (`mamela act`), never planned; needs iam:RemoveRoleFromInstanceProfile on aws-iam *, iam:DeleteInstanceProfile on aws-iam *, iam:DetachRolePolicy on aws-iam *, iam:DeleteRole on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs iam:UpdateRole on aws-iam *
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs iam:CreateRole on aws-iam *, iam:AttachRolePolicy on aws-iam
+## *, iam:CreateInstanceProfile on aws-iam *, iam:AddRoleToInstanceProfile on aws-iam *
+## - `policy`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs iam:AttachRolePolicy on aws-iam *, iam:CreateInstanceProfile
+## on aws-iam *, iam:AddRoleToInstanceProfile on aws-iam *
+## - `replace`: never carried out: a role keeps who may assume it, and Mamela never detaches a
+## policy: declare a new role
+## - `delete`: explicit (`mamela act`), never planned; needs iam:RemoveRoleFromInstanceProfile on
+## aws-iam *, iam:DeleteInstanceProfile on aws-iam *, iam:DetachRolePolicy on aws-iam *,
+## iam:DeleteRole on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs iam:UpdateRole on
+## aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsIamRoles {
-  ## Declares the AwsIamRole `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsIamRole `r`, and gives back its handle, for what refers to it. Mamela may
+  ## `create`, `policy` it, each with an approval unless the policy allows its requests' effects on
+  ## its own. Removing it from the declaration keeps it.
   fn aws_iam_role(r: AwsIamRole) -> AwsIamRoleRef
 }
 
 ## AwsEcsClusters of the provider "aws": what a recipe given `use AwsEcsClusters` declares.
 ##
-## - `create`: planned; needs ecs:CreateCluster on aws-iam *
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ecs:CreateCluster on aws-iam *
 ## - `delete`: explicit (`mamela act`), never planned; needs ecs:DeleteCluster on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ecs:TagResource on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ecs:TagResource on
+## aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsEcsClusters {
-  ## Declares the AwsEcsCluster `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsEcsCluster `r`, and gives back its handle, for what refers to it. Mamela may
+  ## `create` it, each with an approval unless the policy allows its requests' effects on its own.
+  ## Removing it from the declaration keeps it.
   fn aws_ecs_cluster(r: AwsEcsCluster) -> AwsEcsClusterRef
 }
 
 ## AwsInstances of the provider "aws": what a recipe given `use AwsInstances` declares.
 ##
-## - `create`: planned; needs ec2:RunInstances on aws-iam *
-## - `start`: planned; needs ec2:StartInstances on aws-iam *
-## - `groups`: planned; needs ec2:ModifyInstanceAttribute on aws-iam *
-## - `retype`: never carried out: changing the type stops the instance: a person resizes it with the explicit operation resize (mamela act --confirm <name> resize <resource>)
-## - `replace`: never carried out: an instance keeps its subnet, its role and what it was set up to do: declare a new one (and delete this one with mamela act)
-## - `resize`: explicit (`mamela act`), never planned; needs ec2:StopInstances on aws-iam *, ec2:ModifyInstanceAttribute on aws-iam *, ec2:StartInstances on aws-iam *
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:RunInstances on aws-iam *
+## - `start`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:StartInstances on aws-iam *
+## - `groups`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ec2:ModifyInstanceAttribute on aws-iam *
+## - `retype`: never carried out: changing the type stops the instance: a person resizes it with the
+## explicit operation resize (mamela act --confirm <name> resize <resource>)
+## - `replace`: never carried out: an instance keeps its subnet, its role and what it was set up to
+## do: declare a new one (and delete this one with mamela act)
+## - `resize`: explicit (`mamela act`), never planned; needs ec2:StopInstances on aws-iam *,
+## ec2:ModifyInstanceAttribute on aws-iam *, ec2:StartInstances on aws-iam *
 ## - `reboot`: explicit (`mamela act`), never planned; needs ec2:RebootInstances on aws-iam *
 ## - `delete`: explicit (`mamela act`), never planned; needs ec2:TerminateInstances on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ec2:CreateTags on
+## aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsInstances {
-  ## Declares the AwsInstance `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsInstance `r`, and gives back its handle, for what refers to it. Mamela may
+  ## `create`, `start`, `groups` it, each with an approval unless the policy allows its requests'
+  ## effects on its own. Removing it from the declaration keeps it.
   fn aws_instance(r: AwsInstance) -> AwsInstanceRef
 }
 
 ## AwsEcsTaskDefinitions of the provider "aws": what a recipe given `use AwsEcsTaskDefinitions` declares.
 ##
-## - `create`: planned; needs ecs:RegisterTaskDefinition on aws-iam *
-## - `revise`: planned; needs ecs:RegisterTaskDefinition on aws-iam *, ecs:DeregisterTaskDefinition on aws-iam *
-## - `delete`: explicit (`mamela act`), never planned; needs ecs:DeregisterTaskDefinition on aws-iam *, ecs:DeleteTaskDefinitions on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ecs:TagResource on aws-iam *
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ecs:RegisterTaskDefinition on aws-iam *
+## - `revise`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ecs:RegisterTaskDefinition on aws-iam *,
+## ecs:DeregisterTaskDefinition on aws-iam *
+## - `delete`: explicit (`mamela act`), never planned; needs ecs:DeregisterTaskDefinition on aws-iam
+## *, ecs:DeleteTaskDefinitions on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ecs:TagResource on
+## aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsEcsTaskDefinitions {
-  ## Declares the AwsEcsTaskDefinition `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsEcsTaskDefinition `r`, and gives back its handle, for what refers to it. Mamela
+  ## may `create`, `revise` it, each with an approval unless the policy allows its requests' effects
+  ## on its own. Removing it from the declaration keeps it.
   fn aws_ecs_task_definition(r: AwsEcsTaskDefinition) -> AwsEcsTaskDefinitionRef
 }
 
 ## AwsEcsServices of the provider "aws": what a recipe given `use AwsEcsServices` declares.
 ##
-## - `create`: planned; needs ecs:CreateService on aws-iam *
-## - `update`: planned; needs ecs:UpdateService on aws-iam *
-## - `replace`: never carried out: a service keeps its cluster, and whether its tasks run on EC2 or on Fargate: declare a new one
+## - `create`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ecs:CreateService on aws-iam *
+## - `update`: planned, with an approval unless every request it sends is of an effect the policy's
+## `autoProviderEffects` allows; needs ecs:UpdateService on aws-iam *
+## - `replace`: never carried out: a service keeps its cluster, and whether its tasks run on EC2 or
+## on Fargate: declare a new one
 ## - `run-task`: explicit (`mamela act`), never planned; needs ecs:RunTask on aws-iam *
 ## - `delete`: explicit (`mamela act`), never planned; needs ecs:DeleteService on aws-iam *
-## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ecs:TagResource on aws-iam *
+## - `adopt`: explicit (`mamela act`): adopts an object Mamela did not make; needs ecs:TagResource on
+## aws-iam *
+## - Removing one from the declaration keeps it: no operation deletes it
 pub effect AwsEcsServices {
-  ## Declares the AwsEcsService `r`, and gives back its handle, for what refers to it.
+  ## Declares the AwsEcsService `r`, and gives back its handle, for what refers to it. Mamela may
+  ## `create`, `update` it, each with an approval unless the policy allows its requests' effects on
+  ## its own. Removing it from the declaration keeps it.
   fn aws_ecs_service(r: AwsEcsService) -> AwsEcsServiceRef
 }
 

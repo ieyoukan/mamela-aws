@@ -351,22 +351,27 @@ fn main() {
 		}
 	}
 	src, _ := os.ReadFile(filepath.Join(decl, "src/imported.emel"))
-	for _, want := range []string{"`Kinds.provider(p, |aws| ...)`", "import Aws.Kinds.{", "  aws: use Kinds.AwsEcsClusters + ", " aws_vpc_main: AwsVpcRef,",
-		`aws_vpc_main = aws.aws_vpc(AwsVpc(name: "main", boundary: "legacy", cidr: "10.9.0.0/16"))`, "= aws.aws_route_table(",
-		"= aws.aws_ecs_service(", "= aws.aws_instance(", `container_name: "app"`, `AwsLogGroup(name: "app", boundary: "legacy", retention_days: 14)`} {
+	for _, want := range []string{
+		"`with aws = providers.Provider(\"aws\") { old = Imported.imported(aws) }`",
+		"import Aws.Kinds.{", "pub fn imported(aws: use Mamela.Provided) -> Imported {", "Kinds.provider(aws, |aws_kinds| {",
+		" aws_vpc_main: AwsVpcRef,", `aws_vpc_main = aws_kinds.aws_vpc(AwsVpc(name: "main", boundary: "legacy", cidr: "10.9.0.0/16"))`,
+		"= aws_kinds.aws_route_table(", "= aws_kinds.aws_ecs_service(", "= aws_kinds.aws_instance(", `container_name: "app"`,
+		`AwsLogGroup(name: "app", boundary: "legacy", retention_days: 14)`,
+	} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("imported.emel: no %q in\n%s", want, src)
 		}
 	}
+	// The declaration gives the imported resources the provider it opened, and refers to them from
+	// what it declares in the boundary.
 	os.WriteFile(filepath.Join(decl, "src/main.emel"), []byte(`import Mamela
 import Aws
-import Aws.Kinds
 import Imported
 
 fn main() {
   Mamela.run(|_nodes, providers| {
     with p = providers.Provider("aws") {
-      old = Kinds.provider(p, |kinds| Imported.imported(kinds))
+      old = Imported.imported(p)
       Aws.boundary(p, "legacy", |aws| {
         aws.subnet(Aws.Subnet(name: "more", vpc: old.aws_vpc_main, cidr: "10.9.9.0/24", zone: "ap-northeast-1a"))
       })
