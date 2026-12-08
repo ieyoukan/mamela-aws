@@ -11,7 +11,7 @@ toolchain go1.27.3
 // pome/provider.wasm.
 tool github.com/ieyoukan/mamela/cmd/mamela
 
-require github.com/ieyoukan/mamela v0.0.0-00010101000000-000000000000
+require github.com/ieyoukan/mamela v0.0.0-20261208164209-4c3ab90424c7
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
@@ -28,7 +28,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.62.0 // indirect
 )
-
-// Temporary, until Mamela's Pome 0.5.0 is published: a checkout of Mamela that has it (as
-// pome/Pome.toml's [replace]). Remove it and require the published Mamela before publishing.
-replace github.com/ieyoukan/mamela => /Users/e245719/Documents/GitHub/mamela-emela029

@@ -394,7 +394,7 @@ go test ./...                     # 適合試験（Mamela の providertest）、
   - `mamela import terraform` の通し（state の JSON から Emela を書き、宣言として評価できること）
 - **Pome の試験:** Emela の Pome は `pome/` にあり、`emela test` で確かめます。
 - **公開した版:** この Pome は `pome/v0.1.0` で公開しています（依存の Mamela Pome は 0.3.0、`Graph |>` で組み立てる書き方）。`emela pome add github.com/ieyoukan/mamela-aws/pome@v0.1.0` で使います。
-- **0.2.0（未公開）:** capability で書く版（上の「宣言の書き方」）で、Emela 0.29.0 と Mamela Pome 0.5.0 に依存します。Mamela Pome 0.5.0 はまだ公開していないので、`pome/Pome.toml`・`examples/locust/Pome.toml` の `[replace]` と `tools.mod` の `replace` が、手元の Mamela のチェックアウトを指しています（一時的）。Mamela 0.5.0 を公開してから、これらを外して公開します。
+- **0.2.0:** capability で書く版（上の「宣言の書き方」）で、Emela 0.29.0 と Mamela Pome 0.5.0（`pome/mamela/v0.5.0`）に依存します。プロバイダーのプログラムは 0.1.0 と同じです（`pome/provider.wasm` は変わらない）。Control Plane の運用者は、この Pome を `[trusted_pomes]` で信用してから使います（Mamela の ADR 0018）。
   - 0.1.0 からの移り方: `Mamela.empty() |> Aws.vpc(b, Vpc(...))` を、`Aws.boundary(providers, "<境界>", |aws| aws.vpc(Vpc(...)))` にします。参照は、値（`Vpc(...)`）ではなく、宣言が返す handle です。`SecurityGroup` の規則は、引数ではなくフィールド `ingress` に書きます。`Aws.Boundary` はなくなりました。
   - 同じ宣言は、同じ Graph になります（`examples/locust` の 0.1.0 の形と 0.2.0 の形で、`mamela eval` の digest が一致する）。
 
