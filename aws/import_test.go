@@ -287,11 +287,14 @@ func TestImportTerraformCommand(t *testing.T) {
 	// The operator's providers file (the guard's boundary is where the imported resources go).
 	example, _ := os.ReadFile("../examples/locust/mamela.providers.example.toml")
 	// The Mamela of tools.mod runs the commands; the declaration uses its Pome.
-	where, err := exec.Command("go", "list", "-modfile=../tools.mod", "-m", "-f", "{{.Dir}}", "github.com/ieyoukan/mamela").Output()
-	if err != nil || strings.TrimSpace(string(where)) == "" {
-		t.Fatalf("the Mamela of tools.mod: %v", err)
+	// go mod download fetches it first when the module cache does not have it yet (go list -m
+	// would only say where it is, and nothing on a fresh machine such as CI).
+	dl, err := exec.Command("go", "mod", "download", "-modfile=../tools.mod", "-json", "github.com/ieyoukan/mamela").Output()
+	var where struct{ Dir string }
+	if err != nil || json.Unmarshal(dl, &where) != nil || where.Dir == "" {
+		t.Fatalf("the Mamela of tools.mod: %v\n%s", err, dl)
 	}
-	mamelaPome := filepath.Join(strings.TrimSpace(string(where)), "pome/mamela")
+	mamelaPome := filepath.Join(where.Dir, "pome/mamela")
 	files := map[string]string{
 		"decl/Pome.toml": `[pome]
 name = "example.com/decl"
