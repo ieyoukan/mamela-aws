@@ -30,12 +30,13 @@ import Kinds
 import Kinds.{AwsSubnetRef}
 import Mamela
 
+## An operator who does not trust the Pome with the root capability opens the provider in `main`.
 @test
 fn a_subnet_waits_for_its_vpc() {
   json = Mamela.to_json(
     Mamela.declare(|_nodes, providers| {
       with p = providers.Provider("aws") {
-        Lib.boundary(p, "lt", |aws| {
+        Lib.boundary_on(p, "lt", |aws| {
           net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
           aws.subnet(
             Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "ap-northeast-1a"),
@@ -54,26 +55,21 @@ fn a_subnet_waits_for_its_vpc() {
 fn a_rule_from_a_group_waits_for_the_group() {
   json = Mamela.to_json(
     Mamela.declare(|_nodes, providers| {
-      with p = providers.Provider("aws") {
-        Lib.boundary(p, "lt", |aws| {
-          net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
-          client = aws.security_group(
-            SecurityGroup(name: "client", vpc: net, description: "c", ingress: []),
-          )
-          aws.security_group(
-            SecurityGroup(
-              name: "server",
-              vpc: net,
-              description: "s",
-              ingress: [
-                FromGroup(port: 80, group: client),
-                FromCidr(port: 22, cidr: "192.0.2.0/24"),
-              ],
-            ),
-          )
-          ()
-        })
-      }
+      Lib.boundary(providers, "lt", |aws| {
+        net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
+        client = aws.security_group(
+          SecurityGroup(name: "client", vpc: net, description: "c", ingress: []),
+        )
+        aws.security_group(
+          SecurityGroup(
+            name: "server",
+            vpc: net,
+            description: "s",
+            ingress: [FromGroup(port: 80, group: client), FromCidr(port: 22, cidr: "192.0.2.0/24")],
+          ),
+        )
+        ()
+      })
     }),
   )
   assert json.contains("\"after\":[\"AwsVpc net\",\"AwsSecurityGroup client\"]")
@@ -86,27 +82,25 @@ fn a_rule_from_a_group_waits_for_the_group() {
 fn an_instance_role_has_a_profile() {
   json = Mamela.to_json(
     Mamela.declare(|_nodes, providers| {
-      with p = providers.Provider("aws") {
-        Lib.boundary(p, "lt", |aws| {
-          net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
-          role = aws.role(Role(name: "instance", trust: Ec2Instances))
-          main = aws.cluster(Cluster(name: "main"))
-          public = aws.subnet(Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "z"))
-          group = aws.security_group(
-            SecurityGroup(name: "target", vpc: net, description: "t", ingress: []),
-          )
-          aws.instance(
-            Instance(
-              name: "host",
-              subnet: public,
-              group:,
-              instance_type: "t4g.micro",
-              does: JoinsCluster(cluster: main, role:),
-            ),
-          )
-          ()
-        })
-      }
+      Lib.boundary(providers, "lt", |aws| {
+        net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
+        role = aws.role(Role(name: "instance", trust: Ec2Instances))
+        main = aws.cluster(Cluster(name: "main"))
+        public = aws.subnet(Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "z"))
+        group = aws.security_group(
+          SecurityGroup(name: "target", vpc: net, description: "t", ingress: []),
+        )
+        aws.instance(
+          Instance(
+            name: "host",
+            subnet: public,
+            group:,
+            instance_type: "t4g.micro",
+            does: JoinsCluster(cluster: main, role:),
+          ),
+        )
+        ()
+      })
     }),
   )
   assert json.contains("\"instanceProfile\":true,\"policy\":\"ecs-for-ec2\",\"trust\":\"ec2\"")
@@ -122,25 +116,23 @@ fn an_instance_role_has_a_profile() {
 fn an_instance_that_runs_a_container_has_no_role() {
   json = Mamela.to_json(
     Mamela.declare(|_nodes, providers| {
-      with p = providers.Provider("aws") {
-        Lib.boundary(p, "lt", |aws| {
-          net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
-          public = aws.subnet(Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "z"))
-          group = aws.security_group(
-            SecurityGroup(name: "target", vpc: net, description: "t", ingress: []),
-          )
-          aws.instance(
-            Instance(
-              name: "target",
-              subnet: public,
-              group:,
-              instance_type: "t4g.micro",
-              does: RunsContainer(image: "public.ecr.aws/nginx/nginx:stable", port: 80),
-            ),
-          )
-          ()
-        })
-      }
+      Lib.boundary(providers, "lt", |aws| {
+        net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
+        public = aws.subnet(Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "z"))
+        group = aws.security_group(
+          SecurityGroup(name: "target", vpc: net, description: "t", ingress: []),
+        )
+        aws.instance(
+          Instance(
+            name: "target",
+            subnet: public,
+            group:,
+            instance_type: "t4g.micro",
+            does: RunsContainer(image: "public.ecr.aws/nginx/nginx:stable", port: 80),
+          ),
+        )
+        ()
+      })
     }),
   )
   assert json.contains(
@@ -152,56 +144,54 @@ fn an_instance_that_runs_a_container_has_no_role() {
 fn a_task_waits_for_its_role_logs_and_the_instance_it_names() {
   json = Mamela.to_json(
     Mamela.declare(|_nodes, providers| {
-      with p = providers.Provider("aws") {
-        Lib.boundary(p, "lt", |aws| {
-          net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
-          igw = aws.internet_gateway(InternetGateway(name: "igw", vpc: net))
-          public = aws.subnet(Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "z"))
-          aws.route_table(RouteTable(name: "public", vpc: net, gateway: igw, subnet: public))
-          group = aws.security_group(
-            SecurityGroup(name: "web", vpc: net, description: "w", ingress: []),
-          )
-          host = aws.instance(
-            Instance(
-              name: "web",
-              subnet: public,
-              group:,
-              instance_type: "t4g.micro",
-              does: RunsContainer(image: "nginx", port: 80),
-            ),
-          )
-          logs = aws.log_group(LogGroup(name: "app", retention_days: 7))
-          execution = aws.role(Role(name: "exec", trust: EcsTasks))
-          main = aws.cluster(Cluster(name: "main"))
-          task = aws.task_definition(
-            TaskDefinition(
-              name: "app",
-              runs: RunsOnEc2,
-              cpu: 256,
-              memory_mib: 512,
-              execution_role: execution,
-              log_group: logs,
-              containers: [
-                Container(
-                  name: "app",
-                  image: "busybox",
-                  command: ["sh"],
-                  environment: [
-                    PrivateIp(name: "TARGET", instance: host, prefix: "http://"),
-                    Plain(name: "A", value: "1"),
-                  ],
-                  ports: [Port(container: 80, host: 8080), Port(container: 81, host: 0)],
-                  memory_mib: 128,
-                ),
-              ],
-            ),
-          )
-          aws.service(
-            Service(name: "app", cluster: main, task_definition: task, count: 1, launch: OnEc2),
-          )
-          ()
-        })
-      }
+      Lib.boundary(providers, "lt", |aws| {
+        net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
+        igw = aws.internet_gateway(InternetGateway(name: "igw", vpc: net))
+        public = aws.subnet(Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "z"))
+        aws.route_table(RouteTable(name: "public", vpc: net, gateway: igw, subnet: public))
+        group = aws.security_group(
+          SecurityGroup(name: "web", vpc: net, description: "w", ingress: []),
+        )
+        host = aws.instance(
+          Instance(
+            name: "web",
+            subnet: public,
+            group:,
+            instance_type: "t4g.micro",
+            does: RunsContainer(image: "nginx", port: 80),
+          ),
+        )
+        logs = aws.log_group(LogGroup(name: "app", retention_days: 7))
+        execution = aws.role(Role(name: "exec", trust: EcsTasks))
+        main = aws.cluster(Cluster(name: "main"))
+        task = aws.task_definition(
+          TaskDefinition(
+            name: "app",
+            runs: RunsOnEc2,
+            cpu: 256,
+            memory_mib: 512,
+            execution_role: execution,
+            log_group: logs,
+            containers: [
+              Container(
+                name: "app",
+                image: "busybox",
+                command: ["sh"],
+                environment: [
+                  PrivateIp(name: "TARGET", instance: host, prefix: "http://"),
+                  Plain(name: "A", value: "1"),
+                ],
+                ports: [Port(container: 80, host: 8080), Port(container: 81, host: 0)],
+                memory_mib: 128,
+              ),
+            ],
+          ),
+        )
+        aws.service(
+          Service(name: "app", cluster: main, task_definition: task, count: 1, launch: OnEc2),
+        )
+        ()
+      })
     }),
   )
   assert json.contains(
@@ -225,45 +215,43 @@ fn a_task_waits_for_its_role_logs_and_the_instance_it_names() {
 fn a_fargate_spot_service_waits_for_its_subnet_and_group() {
   json = Mamela.to_json(
     Mamela.declare(|_nodes, providers| {
-      with p = providers.Provider("aws") {
-        Lib.boundary(p, "lt", |aws| {
-          net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
-          public = aws.subnet(Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "z"))
-          load = aws.security_group(
-            SecurityGroup(name: "load", vpc: net, description: "l", ingress: []),
-          )
-          task = aws.task_definition(
-            TaskDefinition(
-              name: "job",
-              runs: RunsOnFargate,
-              cpu: 256,
-              memory_mib: 512,
-              execution_role: aws.role(Role(name: "exec", trust: EcsTasks)),
-              log_group: aws.log_group(LogGroup(name: "job", retention_days: 1)),
-              containers: [
-                Container(
-                  name: "job",
-                  image: "busybox",
-                  command: [],
-                  environment: [],
-                  ports: [],
-                  memory_mib: 0,
-                ),
-              ],
-            ),
-          )
-          aws.service(
-            Service(
-              name: "job",
-              cluster: aws.cluster(Cluster(name: "main")),
-              task_definition: task,
-              count: 0,
-              launch: OnFargateSpot(subnet: public, group: load, public_ip: True),
-            ),
-          )
-          ()
-        })
-      }
+      Lib.boundary(providers, "lt", |aws| {
+        net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
+        public = aws.subnet(Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "z"))
+        load = aws.security_group(
+          SecurityGroup(name: "load", vpc: net, description: "l", ingress: []),
+        )
+        task = aws.task_definition(
+          TaskDefinition(
+            name: "job",
+            runs: RunsOnFargate,
+            cpu: 256,
+            memory_mib: 512,
+            execution_role: aws.role(Role(name: "exec", trust: EcsTasks)),
+            log_group: aws.log_group(LogGroup(name: "job", retention_days: 1)),
+            containers: [
+              Container(
+                name: "job",
+                image: "busybox",
+                command: [],
+                environment: [],
+                ports: [],
+                memory_mib: 0,
+              ),
+            ],
+          ),
+        )
+        aws.service(
+          Service(
+            name: "job",
+            cluster: aws.cluster(Cluster(name: "main")),
+            task_definition: task,
+            count: 0,
+            launch: OnFargateSpot(subnet: public, group: load, public_ip: True),
+          ),
+        )
+        ()
+      })
     }),
   )
   assert json.contains(
@@ -280,15 +268,13 @@ fn a_fargate_spot_service_waits_for_its_subnet_and_group() {
 fn a_resource_refers_to_one_the_generated_kinds_declared() {
   json = Mamela.to_json(
     Mamela.declare(|_nodes, providers| {
-      with p = providers.Provider("aws") {
-        old = Kinds.provider(p, |kinds| {
-          kinds.aws_vpc(Kinds.AwsVpc(name: "old", boundary: "lt", cidr: "10.9.0.0/16"))
-        })
-        Lib.boundary(p, "lt", |aws| {
-          aws.subnet(Subnet(name: "more", vpc: old, cidr: "10.9.2.0/24", zone: "z"))
-          ()
-        })
-      }
+      old = Kinds.provider(providers, |kinds| {
+        kinds.aws_vpc(Kinds.AwsVpc(name: "old", boundary: "lt", cidr: "10.9.0.0/16"))
+      })
+      Lib.boundary(providers, "lt", |aws| {
+        aws.subnet(Subnet(name: "more", vpc: old, cidr: "10.9.2.0/24", zone: "z"))
+        ()
+      })
     }),
   )
   assert json.contains(
@@ -298,7 +284,7 @@ fn a_resource_refers_to_one_the_generated_kinds_declared() {
 }
 
 ## One environment of a service, in the one boundary: its names start with `env`.
-fn web_env(aws: use Lib.Vpcs + Lib.Subnets, env: String, octet: Int) -> AwsSubnetRef {
+fn web_env(aws: use Lib.Network, env: String, octet: Int) -> AwsSubnetRef {
   net = aws.vpc(Vpc(name: "#{env}-net", cidr: "10.#{octet}.0.0/16"))
   aws.subnet(
     Subnet(name: "#{env}-public", vpc: net, cidr: "10.#{octet}.1.0/24", zone: "ap-northeast-1a"),
@@ -311,13 +297,11 @@ fn web_env(aws: use Lib.Vpcs + Lib.Subnets, env: String, octet: Int) -> AwsSubne
 fn environments_are_names_in_one_boundary() {
   json = Mamela.to_json(
     Mamela.declare(|_nodes, providers| {
-      with p = providers.Provider("aws") {
-        Lib.boundary(p, "web", |aws| {
-          web_env(aws, "stage", 50)
-          web_env(aws, "prod", 60)
-          ()
-        })
-      }
+      Lib.boundary(providers, "web", |aws| {
+        web_env(aws, "stage", 50)
+        web_env(aws, "prod", 60)
+        ()
+      })
     }),
   )
   assert json.contains(

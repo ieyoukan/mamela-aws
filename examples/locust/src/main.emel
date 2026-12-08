@@ -11,10 +11,11 @@
 # The boundary, the instance type and the numbers of instances and tasks must also be the guard's
 # ([provider.aws.guard] in mamela.providers.toml).
 #
-# `main` opens the provider "aws" with the root `providers` of `Mamela.run`, and gives the Aws Pome
-# that provider only, with the boundary (ADR 0017 of Mamela). Each recipe is given the effects of the
-# kinds it declares, so its type says what it makes; the IAM role is made in `main`, and the load
-# generator is only given its handle.
+# `main` gives the Aws Pome the root `providers` of `Mamela.run` and the boundary, once: the Pome
+# opens its own provider ("aws"), and the operator trusts it with that by its hash (ADR 0017 and 0018
+# of Mamela). A small declaration is written in `main` alone; this one is split into recipes, each
+# given the permission groups it declares (`use Aws.Network`), so its type says what it makes. The
+# IAM role is made in `main`, and the load generator is only given its handle.
 
 import Mamela
 import Aws.{
@@ -45,15 +46,13 @@ const LOCUSTFILE = "https://raw.githubusercontent.com/ieyoukan/mamela-aws/main/e
 
 fn main() {
   Mamela.run(|_nodes, providers| {
-    with p = providers.Provider("aws") {
-      Aws.boundary(p, "locust", |aws| {
-        net = network(aws)
-        host = nginx_target(aws, net)
-        # The role ECS pulls locust's image and writes its logs as: the only IAM of this declaration.
-        execution = aws.role(Role(name: "task-execution", trust: EcsTasks))
-        load_generator(aws, net, host, execution)
-      })
-    }
+    Aws.boundary(providers, "locust", |aws| {
+      net = network(aws)
+      host = nginx_target(aws, net)
+      # The role ECS pulls locust's image and writes its logs as: the only IAM of this declaration.
+      execution = aws.role(Role(name: "task-execution", trust: EcsTasks))
+      load_generator(aws, net, host, execution)
+    })
   })
 }
 
@@ -62,9 +61,7 @@ type Net(public: AwsSubnetRef, load: AwsSecurityGroupRef, target: AwsSecurityGro
 
 ## A VPC of its own with a public subnet (0.0.0.0/0 to an internet gateway), and the security groups:
 ## the target is reached on tcp/80 from the load generator only.
-fn network(
-  aws: use Aws.Vpcs + Aws.InternetGateways + Aws.Subnets + Aws.RouteTables + Aws.SecurityGroups,
-) -> Net {
+fn network(aws: use Aws.Network) -> Net {
   net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
   igw = aws.internet_gateway(InternetGateway(name: "igw", vpc: net))
   public = aws.subnet(
@@ -86,7 +83,7 @@ fn network(
 }
 
 ## The target: nginx on one EC2 instance, with no IAM role.
-fn nginx_target(aws: use Aws.Instances, net: Net) -> AwsInstanceRef {
+fn nginx_target(aws: use Aws.Compute, net: Net) -> AwsInstanceRef {
   aws.instance(
     Instance(
       name: "target",
@@ -101,7 +98,7 @@ fn nginx_target(aws: use Aws.Instances, net: Net) -> AwsInstanceRef {
 ## The load generator: locust on Fargate Spot against `target`, in a service of 0 tasks that
 ## run-task runs once, its logs kept 7 days, pulled and logged as `execution`.
 fn load_generator(
-  aws: use Aws.LogGroups + Aws.EcsClusters + Aws.EcsTaskDefinitions + Aws.EcsServices,
+  aws: use Aws.Logs + Aws.Containers,
   net: Net,
   target: AwsInstanceRef,
   execution: AwsIamRoleRef,
