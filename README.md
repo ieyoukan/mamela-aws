@@ -69,7 +69,7 @@
 
 ## リソース
 
-すべてのリソースは、ある境界（`Aws.Boundary`）の中で宣言します。作るものすべてに、タグ `mamela:name`（宣言の名前）と `mamela:boundary` を付けます。AWS の名前は境界の名前で始まります（`locust-main`）。
+すべてのリソースは、ある境界の中で宣言します（`Aws.boundary(providers, "locust", |aws| ...)`。下の「宣言の書き方」）。作るものすべてに、タグ `mamela:name`（宣言の名前）と `mamela:boundary` を付けます。AWS の名前は境界の名前で始まります（`locust-main`）。
 
 | kind | 作るもの | plan の変更 |
 |---|---|---|
@@ -85,8 +85,58 @@
 | `AwsEcsTaskDefinition` | タスク定義（ファミリー `mamela-<境界>-<名前>`） | `create`、`revise`（新しいリビジョンを登録して、古いものを登録解除） |
 | `AwsEcsService` | サービス | `create`、`update`（タスクの数、タスク定義、Fargate と Fargate Spot の切り替え、サブネット・セキュリティグループ・パブリック IP。新しいデプロイになる） |
 
-- **宣言の書き方:** 種類ごとの型と関数は、マニフェストから生成した `Aws.Kinds`（[pome/src/kinds.emel](pome/src/kinds.emel)）にあります。手で書いた `Aws`（[pome/src/lib.emel](pome/src/lib.emel)）も使えます。
-  - タスク定義のコンテナーの名前は `containerName`、環境変数の名前は `variable` です（生成器が、オブジェクトの `name` というフィールドを受け付けないため）。
+- **宣言の書き方（Mamela の ADR 0017・0018、Pome 0.2.0 から）:** 宣言は capability で書きます。`main` は、`Mamela.run` の root の `providers` をこの Pome に渡し、境界を 1 回だけ書きます。Pome が自分の provider（`aws`）を開きます。小さな宣言は、型を書かずに `main` の中に直接書けます。
+
+  ```emel
+  fn main() {
+    Mamela.run(|_nodes, providers| {
+      Aws.boundary(providers, "web", |aws| {
+        net = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
+        aws.subnet(Subnet(name: "public", vpc: net, cidr: "10.42.1.0/24", zone: "ap-northeast-1a"))
+      })
+    })
+  }
+  ```
+
+  使い回すものはレシピ（関数）に分け、宣言する群の effect だけを型に書きます。
+
+  ```emel
+  fn network(aws: use Aws.Network) -> AwsSubnetRef {
+    vpc = aws.vpc(Vpc(name: "net", cidr: "10.42.0.0/16"))
+    aws.subnet(Subnet(name: "public", vpc:, cidr: "10.42.1.0/24", zone: "ap-northeast-1a"))
+  }
+  ```
+
+  （`import Aws.{Vpc, Subnet}`、`import Aws.Kinds.{AwsSubnetRef}`。handle の型は生成したモジュール `Aws.Kinds` にあり、Emela には入れ子のモジュールがないので、`Aws.Kinds.AwsSubnetRef` とは書けません。）
+
+  - **root を渡すのは、運用者が信用した Pome だけ:** この Pome は root の `providers` を受け取ります。Control Plane は、`mamela.providers.toml` の `[trusted_pomes]` に運用者が書いた版（`Pome.lock` の hash。`mamela provider pin` が出す）でなければ警告し、`strict_pins` なら拒否します（Mamela の ADR 0018）。信用しないときは、`main` が provider を開いてから渡します: `with p = providers.Provider("aws") { Aws.boundary_on(p, "web", |aws| ...) }`。
+  - **権限の群ごとの effect:** `Aws.boundary` は 5 つの effect を開きます。`Network`（VPC、インターネットゲートウェイ、サブネット、ルートテーブル、セキュリティグループ）、`Compute`（インスタンス）、`Containers`（クラスター、タスク定義、サービス）、`Logs`（ロググループ）、`Iam`（ロール）。IAM のロールは `Iam` だけが作ります。レシピには、宣言する群の effect だけを渡します。種類ごとの細かい権限は、各群の effect のコメントにあります。
+  - **参照は handle:** 宣言すると handle（`Aws.Kinds` の `AwsVpcRef` など）が返ります。参照するフィールドは handle を取るので、宣言していないものは参照できません（コンパイルで止まる）。handle は生成した `Aws.Kinds` と同じ型で、`mamela import terraform` で取り込んだものも参照できます。
+  - **権限は与えない:** effect は「何を宣言できるか」の範囲です。何を自動で、何を承認で行うかは Control Plane の policy が、資格情報で何ができるかは IAM が決めます。エディタで `aws.vpc(...)` などの上に出るコメントが、plan が何をするか（どの操作か、`autoProviderEffects` が許さなければ承認、宣言から外しても消さない）と、各操作に要る IAM のアクション（マニフェストのもの）を言います。対象まで含めた一覧は、生成した effect（`import Aws.Kinds` のあとの `Kinds.AwsVpcs` など）のコメントと、`mamela eval` の表示にあります。手で書いたコメントがマニフェストと合っていることは、試験（`TestHandWrittenEffectsSayWhatTheManifestSays`）が確かめます。
+  - **インスタンスはノードではない:** `AwsInstance` では mamelet が動かないので、`nodes.Machine` は開けません（起動スクリプトはプロバイダーが書く）。
+  - **生成した型:** 種類ごとの型と effect は、マニフェストから生成した `Aws.Kinds`（[pome/src/kinds.emel](pome/src/kinds.emel)。`import Aws.Kinds` をして、`Kinds.provider(p, |kinds| ...)` で開く）にもあります。境界をリソースごとに書くほかは、手で書いた `Aws`（[pome/src/lib.emel](pome/src/lib.emel)）と同じ Graph になります。
+  - タスク定義のコンテナーの名前は、`Aws.Kinds` では `containerName`、環境変数の名前は `variable` です（生成器が、オブジェクトの `name` というフィールドを受け付けないため）。
+- **境界は 1 つ、環境は名前で分ける:** `Aws.boundary` の名前は、guard の境界（`[provider.aws.guard] boundary`）です。名前空間ではありません。
+  - guard は境界の外への変更を拒み、持つ境界は 1 つです。そのため、宣言が開く境界も 1 つです。
+  - リソースの名前は、provider 全体で 1 つの空間です。同じ種類と名前を 2 回宣言すると、境界が違っても拒否されます（MAM-GRAPH-0102）。`Aws.boundary(providers, "stage", ...)` と `Aws.boundary(providers, "prod", ...)` に同じ名前を書く形は使えません。
+  - stage と prod は、1 つの境界の中で、名前の前に環境を付けて分けます。環境を引数に取るレシピを書きます（[pome/test/aws_test.emel](pome/test/aws_test.emel) の `web_env`）。
+
+    ```emel
+    fn web_env(aws: use Aws.Network, env: String, octet: Int) -> AwsSubnetRef {
+      net = aws.vpc(Vpc(name: "#{env}-net", cidr: "10.#{octet}.0.0/16"))
+      aws.subnet(
+        Subnet(name: "#{env}-public", vpc: net, cidr: "10.#{octet}.1.0/24", zone: "ap-northeast-1a"),
+      )
+    }
+
+    # main の中で
+    Aws.boundary(providers, "web", |aws| {
+      web_env(aws, "stage", 50)
+      web_env(aws, "prod", 60)
+    })
+    ```
+
+  - 1 つの Control Plane で、境界やアカウントを複数持つことは、まだできません（今後の課題）。
 - **依存:** 別のリソースの ID が要るリソース（VPC の中のサブネットなど）は、Pome が `after` を付けます。依存先ができるまで、そのリソースは待ちます（MAM-PLAN-0113）。依存の深さの回数だけ plan と apply を繰り返すと、すべてができます。
 - **しないこと:** 次の差は、plan に示し（`replace` など）、Mamela が拒みます。理由と直し方も示します。
   - VPC・サブネットの CIDR やゾーン、クラスター、EC2 と Fargate の切り替え、インスタンスのサブネット・ロール・起動スクリプト。作り直すには、新しく宣言して、古いものを明示操作の `delete` で消します。
@@ -191,8 +241,18 @@ cd terraform-dir && terraform show -json > /tmp/state.json
 mamela import terraform --state /tmp/state.json --providers mamela.providers.toml <pome-dir>
 ```
 
-1. `<pome-dir>/src/imported.emel` に宣言が書かれます。この Pome の生成モジュール `Aws.Kinds`（`pome/src/kinds.emel`）の型と関数を使います。
-2. 宣言で `import Imported` し、グラフに `|> Imported.imported` を足します。
+1. `<pome-dir>/src/imported.emel` に宣言が書かれます。関数 `imported(providers: use Mamela.AnyProvider)` で、root の `providers` を受け取り、この Pome の生成モジュール `Aws.Kinds`（`pome/src/kinds.emel`）が自分の provider を開いて宣言し、取り込んだものの handle の record（`Imported`）を返します。
+2. 宣言で `import Imported` をし、`main` の中で呼びます（`Aws.Kinds` を import しなくてよい）。新しく宣言するものは、返った handle で参照できます。
+
+   ```emel
+   old = Imported.imported(providers)
+   Aws.boundary(providers, "legacy", |aws| {
+     aws.subnet(Aws.Subnet(name: "more", vpc: old.aws_vpc_main, cidr: "10.9.9.0/24", zone: "ap-northeast-1a"))
+   })
+   ```
+
+   ほかの provider（生成したモジュールが同じ `Kinds` の Proxmox など）も取り込むときは、`--provider aws --out src/imported_aws.emel` のように、provider ごとに別のファイルに書きます（モジュールは `ImportedAws`）。
+
 3. `mamela plan` では、それぞれが「引き継ぐ対象」と表示されます（MAM-PLAN-0114）。何も変わりません。
 4. 表示された `mamela act --confirm <name> adopt "<ID>" <pome-dir>` で、1 つずつ引き継ぎます。
    - **順番:** 参照されるものから引き継ぎます。VPC → ゲートウェイ・サブネット・セキュリティグループ → ルートテーブル → ロール・ロググループ・クラスター → タスク定義 → サービス・インスタンス。
@@ -203,6 +263,14 @@ mamela import terraform --state /tmp/state.json --providers mamela.providers.tom
 ## 例: locust の負荷試験（[examples/locust](examples/locust)）
 
 Fargate Spot の locust が、EC2 のインスタンス上の nginx に負荷をかけます。どちらも専用の VPC の中にあり、境界の外のものには触れません。
+
+宣言（[src/main.emel](examples/locust/src/main.emel)）は、3 つのレシピに分けています。型を見れば、それぞれが何を作るかが分かります。
+
+- `network`（`use Aws.Network`）: VPC、パブリックサブネット、2 つのセキュリティグループ
+- `nginx_target`（`use Aws.Compute`）: EC2 のインスタンス 1 台
+- `load_generator`（`use Aws.Logs + Aws.Containers`）: ロググループ、クラスター、タスク定義、サービス
+
+IAM のロールは `main` だけが作り、`load_generator` にはその handle を渡します。
 
 churaverse_infra の terraform/locust との対応:
 
@@ -229,7 +297,7 @@ CloudWatch Logs /mamela/locust/locust（7 日）、IAM /mamela/locust-task-execu
 
 ### 手順
 
-1. **設定を作る:** `mamela.providers.example.toml` を `mamela.providers.toml`（git は無視）にコピーし、profile と region を書きます。guard の境界は、宣言の `Boundary` と同じにします。
+1. **設定を作る:** `mamela.providers.example.toml` を `mamela.providers.toml`（git は無視）にコピーし、profile と region を書きます。guard の境界は、宣言が `Aws.boundary` に渡す名前（`locust`）と同じにします。
 2. **確かめる:** `mamela check examples/locust` と `mamela guard examples/locust` を実行します。
 3. **作る:** `mamela plan examples/locust` と `mamela apply examples/locust` を、待つリソースがなくなるまで繰り返します。
 4. **試験する:** `mamela act --confirm locust run-task "AwsEcsService locust" examples/locust` を実行します。locust の結果は `/mamela/locust/locust` のロググループに出ます。
@@ -308,9 +376,10 @@ go test ./...                     # 適合試験（Mamela の providertest）、
 ```
 
 - **作り:** Mamela の provider kit（`provider/kit`）の上で動きます。種類ごとの知識（一覧、差分、効いているか、明示操作、取り込み、引き継ぎ）は `aws/` の各種類にあり、`aws/kit.go` が kit につなぎます。
-- **生成物:** `pome/src/kinds.emel` は、`go tool mamela provider pome --out src/kinds.emel pome` がマニフェストから生成します（手で直さない）。`pome/src/lib.emel` は手で書いています。カタログ（`pome/catalogs/*.json`）は `cmd/aws-catalogs` が生成します。
+- **生成物:** `pome/src/kinds.emel` は、`go tool -modfile=tools.mod mamela provider pome --out src/kinds.emel pome` がマニフェストから生成します（手で直さない）。`pome/src/lib.emel` は手で書いています。カタログ（`pome/catalogs/*.json`）は `cmd/aws-catalogs` が生成します。
+- **2 つの Mamela:** `go.mod` の Mamela は、プロバイダーのプログラムが使う kit です（`pome/provider.wasm` はこれでビルドする）。[tools.mod](tools.mod) の Mamela は、Pome が依存する Mamela の CLI です（生成、`mamela import terraform`、`mamela eval`。`build.sh` と試験が `go tool -modfile=tools.mod mamela` で使う）。Pome を新しい Mamela に移しても、プログラムは変わりません。
 
-- **適合試験の要件:** Mamela が固定した wasmtime が要ります（`MAMELA_TOOLCHAIN_DIR`、CI を参照）。
+- **適合試験の要件:** Mamela が固定した wasmtime が要ります（`MAMELA_TOOLCHAIN_DIR`、CI を参照）。取り込みの通しの試験と生成の確認は、`tools.mod` の Mamela が固定した emela（0.29.0）も使います。
 - **偽の AWS:** 適合試験は、偽の AWS（[fakeaws](fakeaws)）の上で次を確かめます。
   - 依存の順に収束すること
   - 宣言を消したものを残すこと
@@ -324,6 +393,9 @@ go test ./...                     # 適合試験（Mamela の providertest）、
   - guard が、境界の外への変更と、別の境界のものの引き継ぎを止めること
   - `mamela import terraform` の通し（state の JSON から Emela を書き、宣言として評価できること）
 - **Pome の試験:** Emela の Pome は `pome/` にあり、`emela test` で確かめます。
-- **公開した版:** この Pome は `pome/v0.1.0` で公開しています（依存の Mamela Pome は 0.3.0）。`emela pome add github.com/ieyoukan/mamela-aws/pome@v0.1.0` で使います。
+- **公開した版:** この Pome は `pome/v0.1.0` で公開しています（依存の Mamela Pome は 0.3.0、`Graph |>` で組み立てる書き方）。`emela pome add github.com/ieyoukan/mamela-aws/pome@v0.1.0` で使います。
+- **0.2.0:** capability で書く版（上の「宣言の書き方」）で、Emela 0.29.0 と Mamela Pome 0.5.0（`pome/mamela/v0.5.0`）に依存します。プロバイダーのプログラムは 0.1.0 と同じです（`pome/provider.wasm` は変わらない）。Control Plane の運用者は、この Pome を `[trusted_pomes]` で信用してから使います（Mamela の ADR 0018）。
+  - 0.1.0 からの移り方: `Mamela.empty() |> Aws.vpc(b, Vpc(...))` を、`Aws.boundary(providers, "<境界>", |aws| aws.vpc(Vpc(...)))` にします。参照は、値（`Vpc(...)`）ではなく、宣言が返す handle です。`SecurityGroup` の規則は、引数ではなくフィールド `ingress` に書きます。`Aws.Boundary` はなくなりました。
+  - 同じ宣言は、同じ Graph になります（`examples/locust` の 0.1.0 の形と 0.2.0 の形で、`mamela eval` の digest が一致する）。
 
 公開リポジトリです。アカウント ID、ARN、profile の名前、アドレスは書きません。それらは git が無視する `mamela.providers.toml` にだけ書きます。

@@ -34,8 +34,8 @@ service = "iam"
 region = "us-east-1"
 catalog = "pome:iam"
 
-# The guard keeps every change to the boundary (the declaration's Aws.Boundary), to these instance
-# types, and to these numbers of instances and tasks.
+# The guard keeps every change to the boundary (the name the declaration gives Aws.boundary), to
+# these instance types, and to these numbers of instances and tasks.
 [provider.aws.guard]
 boundary = "locust"
 instance_types = ["t4g.micro"]

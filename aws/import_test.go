@@ -273,7 +273,8 @@ func canonical(b []byte) string {
 // The whole move, as a person makes it: `mamela import terraform` with the state's JSON of the
 // stack (network, IAM, logs, ECS, instances) writes the declarations (with the Pome's generated
 // Aws.Kinds) and records them to adopt, says why the rest stays Terraform's; the declaration that
-// uses them evaluates into a graph where each refers to what it needs.
+// uses them, and refers to them from what it declares in the boundary (Aws.boundary), evaluates into
+// a graph where each refers to what it needs.
 func TestImportTerraformCommand(t *testing.T) {
 	if os.Getenv("MAMELA_TOOLCHAIN_DIR") == "" {
 		t.Skip("MAMELA_TOOLCHAIN_DIR: the toolchain of Mamela")
@@ -285,31 +286,37 @@ func TestImportTerraformCommand(t *testing.T) {
 	lock, _ := os.ReadFile("../examples/locust/Pome.lock")
 	// The operator's providers file (the guard's boundary is where the imported resources go).
 	example, _ := os.ReadFile("../examples/locust/mamela.providers.example.toml")
+	// The Mamela of tools.mod runs the commands; the declaration uses its Pome.
+	// go mod download fetches it first when the module cache does not have it yet (go list -m
+	// would only say where it is, and nothing on a fresh machine such as CI).
+	dl, err := exec.Command("go", "mod", "download", "-modfile=../tools.mod", "-json", "github.com/ieyoukan/mamela").Output()
+	var where struct{ Dir string }
+	if err != nil || json.Unmarshal(dl, &where) != nil || where.Dir == "" {
+		t.Fatalf("the Mamela of tools.mod: %v\n%s", err, dl)
+	}
+	mamelaPome := filepath.Join(where.Dir, "pome/mamela")
 	files := map[string]string{
 		"decl/Pome.toml": `[pome]
 name = "example.com/decl"
 version = "0.1.0"
-emela = "0.27.0"
+emela = "0.29.0"
 
 [build]
 target = "wasm"
 
 [dependencies]
-"github.com/ieyoukan/mamela/pome/mamela" = "v0.3.0"
-"github.com/ieyoukan/mamela-aws/pome" = "v0.1.0"
+"github.com/ieyoukan/mamela/pome/mamela" = "v0.5.0"
+"github.com/ieyoukan/mamela-aws/pome" = "v0.2.0"
 
 [replace]
-"github.com/ieyoukan/mamela/pome/mamela" = { path = "` + filepath.Join(repo, "../mamela/pome/mamela") + `" }
+"github.com/ieyoukan/mamela/pome/mamela" = { path = "` + mamelaPome + `" }
 "github.com/ieyoukan/mamela-aws/pome" = { path = "` + filepath.Join(repo, "pome") + `" }
 `,
 		"decl/Pome.lock": string(lock),
-		"decl/src/main.emel": `import Std.Console.{SystemConsole}
-import Mamela
+		"decl/src/main.emel": `import Mamela
 
 fn main() {
-  with SystemConsole {
-    Mamela.empty() |> Mamela.print
-  }
+  Mamela.run(|_nodes, _providers| ())
 }
 `,
 		"state.json":            string(n.State),
@@ -324,7 +331,7 @@ fn main() {
 	}
 	mamela := func(args ...string) string {
 		t.Helper()
-		cmd := exec.Command("go", append([]string{"tool", "mamela"}, args...)...)
+		cmd := exec.Command("go", append([]string{"tool", "-modfile=../tools.mod", "mamela"}, args...)...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("mamela %s: %v\n%s", strings.Join(args, " "), err, out)
@@ -347,25 +354,37 @@ fn main() {
 		}
 	}
 	src, _ := os.ReadFile(filepath.Join(decl, "src/imported.emel"))
-	for _, want := range []string{"import Aws.Kinds.{", `AwsVpc(name: "main", boundary: "legacy", cidr: "10.9.0.0/16")`, "|> Kinds.aws_route_table(",
-		"|> Kinds.aws_ecs_service(", "|> Kinds.aws_instance(", `container_name: "app"`, `AwsLogGroup(name: "app", boundary: "legacy", retention_days: 14)`} {
+	for _, want := range []string{
+		"(`old = Imported.imported(providers)`)",
+		"import Aws.Kinds.{", "pub fn imported(providers: use Mamela.AnyProvider) -> Imported {", "Kinds.provider(providers, |aws_kinds| {",
+		" aws_vpc_main: AwsVpcRef,", `aws_vpc_main = aws_kinds.aws_vpc(AwsVpc(name: "main", boundary: "legacy", cidr: "10.9.0.0/16"))`,
+		"= aws_kinds.aws_route_table(", "= aws_kinds.aws_ecs_service(", "= aws_kinds.aws_instance(", `container_name: "app"`,
+		`AwsLogGroup(name: "app", boundary: "legacy", retention_days: 14)`,
+	} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("imported.emel: no %q in\n%s", want, src)
 		}
 	}
-	os.WriteFile(filepath.Join(decl, "src/main.emel"), []byte(`import Std.Console.{SystemConsole}
-import Mamela
+	// The declaration gives the imported resources, and the Pome's boundary, the root capability (both
+	// open the provider "aws" themselves: ADR 0018 of Mamela), and refers to the imported resources
+	// from what it declares in the boundary.
+	os.WriteFile(filepath.Join(decl, "src/main.emel"), []byte(`import Mamela
+import Aws
 import Imported
 
 fn main() {
-  with SystemConsole {
-    Mamela.empty() |> Imported.imported |> Mamela.print
-  }
+  Mamela.run(|_nodes, providers| {
+    old = Imported.imported(providers)
+    Aws.boundary(providers, "legacy", |aws| {
+      aws.subnet(Aws.Subnet(name: "more", vpc: old.aws_vpc_main, cidr: "10.9.9.0/24", zone: "ap-northeast-1a"))
+    })
+  })
 }
 `), 0o644)
 	graph := mamela("eval", decl)
-	for _, want := range []string{"14 resources", "AwsRouteTable", `"internetGateway":"gw","subnet":"public"`, `{"fromGroup":"admin","port":443}`,
-		`"containerName":"app"`, `"executionRole":"execution"`, `"role":"instance"`, `"taskDefinition":"app"`} {
+	for _, want := range []string{"15 resources", "AwsRouteTable", `"internetGateway":"gw","subnet":"public"`, `{"fromGroup":"admin","port":443}`,
+		`"containerName":"app"`, `"executionRole":"execution"`, `"role":"instance"`, `"taskDefinition":"app"`,
+		`{"boundary":"legacy","cidr":"10.9.9.0/24","vpc":"main","zone":"ap-northeast-1a"}`} {
 		if !strings.Contains(graph, want) {
 			t.Errorf("the graph has no %s:\n%s", want, graph)
 		}
